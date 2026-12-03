@@ -1,0 +1,130 @@
+* what other harnesses have, and what oracle does with it
+
+From the research in [[file:research/][research/]] (dec 2026): hermes, letta, goose, openhands,
+claude code, codex, camel, and the claw family (openclaw, ironclaw, nanoclaw,
+zeroclaw, picoclaw, nanobot). None of them keep private data, untrusted input
+and a way out apart the way oracle does: they all run mail, memory, the web
+and a shell in one process and filter with patterns or a second model. So
+the question for each feature is whether it can be had without putting those
+three in one process or one conversation.
+
+** done
+
+- one side per conversation (meta's rule of two, per session): a job, chat
+  thread or helper takes the side of the first tool it calls, home or net,
+  and the other side is refused after that (with a reason the model can
+  pass on; hiding them made gemma loop).
+  oracle_agent.py's Session. weather (a day count) works once on either
+  side, skills on both
+- after mail, the calendar, recipes, documents, photos or chat history (all
+  written by someone else) memory_remember only proposes: the note waits in
+  memory/proposed/ until Keep on the phone (MemGhost: one mail wrote fake
+  memories 87.5% of the time). memory_forget is refused there. the reply
+  loses its links and numbers, like the pushes
+- skills (agentskills.io SKILL.md): pinned in the store with
+  services.oracle.skills, names and descriptions in the prompt, the body on
+  skill_read. allowed-tools is ignored and !`cmd` taken out. the store's
+  can't be shadowed. oracle can propose its own (skill_propose), they're only
+  saved on Keep, into a git repo I can edit. jobs can name skills to follow
+- helpers (subagents): delegate, up to 4 at once, one level deep, each with
+  an empty context and a subset of the parent's tools, only the final answer
+  comes back, and they share the parent's side. as many run at once as
+  llama.parallel slots
+- running code: repo_run in a fix workspace, a transient unit per run with no
+  network (its own lo only), only the workspace writable, its .git read only,
+  /run /var /srv hidden, its own uid, memory and time limits, no io_uring.
+  git outside ignores hooks and fsmonitor. the github-fix job reproduces and
+  checks with it, the patch still only leaves on Push. the vm test boots it
+- matrix chat: plain client-server api, no federation, link previews off,
+  only allowed mxids, the bot makes its own unencrypted room, a thread is a
+  conversation, progress by editing one message, voice notes through whisper,
+  pictures to gemma, !new !model !status, chat_history (sqlite fts5)
+- self improvement, with me in the loop: memory changes are always proposals
+  (memory.ask), quiet chats are read back for what to keep (and skills to
+  propose), core.md goes in every home conversation, and I edit it from the
+  files, chat (!memory !remember !forget) or oracle-agent memory (add,
+  forget, log, revert). skills come from kero0/skills and anthropic's as
+  flake inputs with include/exclude, and oracle opens draft prs to
+  kero0/skills (skill_contribute, all of SKILL.md in the push)
+- a new host makes its own llama key, and the module evaluates on a host
+  that isn't mine (checks.eval)
+
+** later, safe as long as the condition holds
+
+*** conversations and helpers
+- typed helper output (hermes output_schema, camel's quarantined model): a
+  net helper fills a fixed schema (enums, numbers, short strings) that a home
+  conversation may take. the only way web research should ever feed a private
+  task
+- plan-then-execute (dual llm): the planner sees only my message and emits
+  the tool calls with placeholders, a quarantined model fills them from
+  untrusted data, arguments traced to untrusted data (urls, recipients) get
+  refused or asked about. expensive with local models, maybe for mail only
+- context minimization: drop the original tool output once it's been turned
+  into a structured answer
+- helpers never get memory or send tools (hermes' denylist), whatever the
+  parent has
+- a different model per helper (bolt for readers, gemma for the parent)
+- steering: my messages mid-run go in between tool calls
+- pre/post tool hooks: an external policy program per call (claude code's
+  hooks), for rules that aren't worth code in the runner
+- hmac receipts on tool results, so a model claiming it ran something can be
+  checked
+- a flake check that fails when a job lists tools from both sides (needs the
+  tool to group map in nix)
+
+*** memory
+- provenance trailers on every memory commit: job, conversation, the message
+  ids it came from
+- hybrid search: fts5 next to the embeddings, rank fusion
+
+*** approvals
+- durable approval inbox that survives restarts (ironclaw)
+- first-time recipient always asks, even in jobs that are otherwise allowed
+- approvals as matrix reactions, but only bound to a hash of the exact
+  payload like the ntfy tokens, never "allow always"
+
+*** chat
+- e2ee: matrix-nio 0.26 with vodozemac (libolm is marked insecure in nixpkgs)
+- skills as slash commands (/digest ...), several stacked
+- per-room defaults (a room that's always home, one always net)
+- files (text, pdfs through a skill)
+- open webui still gets both tool servers in one chat: either give its
+  models one server each, or put it behind a proxy that applies the same
+  sides
+
+*** running code
+- dependency fetching: a separate step with network only to an allowlisted
+  proxy (squid/tinyproxy, resolved-ip checks), lockfile only, then the
+  offline run. any allowed host that takes uploads is a way out
+- check-and-retry: run the checks, on failure wipe the conversation and try
+  again up to n times (goose)
+- a worktree per helper so parallel fixers don't collide
+- gvisor or a microvm.nix vm per run for a stronger boundary than namespaces
+- fixes asked for in chat, not only failed actions (the tools are there,
+  needs a "propose" flow that isn't tied to a run)
+
+*** scheduling
+- parameterized jobs with typed inputs (goose recipes)
+- event triggers (a webhook, a file, a calendar change) instead of only timers
+- a heartbeat checklist file it goes through, quiet unless something's due
+- run history: oracle-agent history <job>
+
+*** everything else
+- secret aliasing: the model sees a name, the tool swaps in the value
+- per-project memory and secrets (agent zero)
+- an injection classifier as a hint only (deberta on the cpu), never a gate
+- pin ips for agent-net's hosts so dns isn't a way out
+- benchmark llama.parallel 2 on gemma (each slot gets half the context) before
+  turning it on, ha's assist latency matters more
+
+** not doing
+
+- installing skills or plugins from a registry at runtime (clawhavoc: 341 of
+  2857 clawhub skills were malicious)
+- skills or memory that change themselves without me (it proposes, I keep)
+- "allow always" approvals
+- an llm judge as the thing that approves (fine as an extra question)
+- hermes' execute_code: one script with the web and files is all three at once
+- helpers that get a copy of the parent's private transcript across sides
+- command string filters as a boundary (bypassed in three harnesses this year)
