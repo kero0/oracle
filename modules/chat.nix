@@ -53,6 +53,7 @@ in
         LoadCredential = [
           "mcp-token-tools:${secrets}/mcp-token-tools"
           "mcp-token-net:${secrets}/mcp-token-net"
+          "approval-token:${secrets}/approval-token"
           "llm-key:/etc/secrets/llama-api-key"
         ];
         # the bot's access token, made by hand (see the readme)

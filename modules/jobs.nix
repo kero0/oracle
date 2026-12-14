@@ -61,9 +61,9 @@ in
       deliver = mkDefault "none";
       extra = mkDefault {
         priority = 4;
-        # gemma without thinking: sorting mail doesn't need minutes of it, and
-        # this runs whenever there's new mail
-        model = "assist";
+        # disable thinking per-request on the active model instead of switching
+        # to a separate preset (which evicts the chat model from --models-max 1)
+        thinking = false;
         first = {
           tool = "mail_new";
           args.cursor = "mail-watch";
@@ -141,9 +141,14 @@ in
       title = mkDefault "github fix";
       deliver = mkDefault "none";
       extra = mkDefault {
-        # gemma with thinking: this is code, not sorting
+        # thinking on: this is code, not sorting
         max_tokens = 8192;
         max_steps = 40;
+        retries = 2;
+        expect_any_tool = [
+          "fix_propose"
+          "fix_giveup"
+        ];
         first = {
           tool = "github_failed_runs";
           args = { };
@@ -190,6 +195,30 @@ in
           why. Either way, then reply NOTHING.
         ''
       );
+    };
+    # proactive checklist: checks memory/heartbeat.md, upcoming calendar and
+    # reminders, and stays quiet unless something actually needs attention
+    heartbeat = {
+      schedule = mkDefault "*-*-* 09,11,13,15,17,19:00";
+      title = mkDefault "heartbeat";
+      quiet = mkDefault true;
+      extra = mkDefault {
+        thinking = false;
+      };
+      tools = mkDefault (
+        [
+          "memory_read"
+          "memory_search"
+          "reminders"
+        ]
+        ++ lib.optional (cfg.calendarUrl != null) "calendar_events"
+      );
+      prompt = mkDefault ''
+        Proactive check-in. Read the "heartbeat" memory file (memory_read "heartbeat")
+        for any recurring checklist items, check open reminders, and check today's
+        calendar if available. Only notify if something on the checklist or an
+        upcoming item actually needs attention right now; otherwise reply NOTHING.
+      '';
     };
   };
 }

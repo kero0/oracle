@@ -350,6 +350,16 @@ in
         default = 2;
         description = "How many helpers (subagents) a chat turn may start at once, 0 for none.";
       };
+      helperModel = mkOption {
+        type = nullStr;
+        default = null;
+        description = "Optional model name for subagent helpers (null uses the conversation's model so llama-server doesn't evict it).";
+      };
+      reflectModel = mkOption {
+        type = nullStr;
+        default = null;
+        description = "Optional fast model name for background conversation reflection (after() runs once idle).";
+      };
       allowedUsers = mkOption {
         type = types.listOf str;
         description = "Matrix ids the bot listens to, everyone else is ignored.";

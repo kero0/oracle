@@ -362,16 +362,46 @@ def local_only(request: Request) -> bool:
     return len(got) >= 32 and hmac.compare_digest(got, LOCAL_TOKEN)
 
 
+def approval_allowed(request: Request) -> bool:
+    if local_only(request):
+        return True
+    tok = secret("approval-token")
+    got = request.headers.get("x-approval-token", "")
+    return bool(tok) and len(got) >= 32 and hmac.compare_digest(got, tok)
+
+
+def _action_summary(data: dict[str, Any]) -> str:
+    kind = data.get("kind", "")
+    if kind == "memory":
+        what = f"replace {data.get('replace', '')!r} with {data.get('note', '')!r}" if data.get("replace") else data.get("note", "")
+        return f"memory ({data.get('file', '?')}): {clip(what, 200)}"
+    if kind == "skill":
+        return f"skill: {data.get('name', '?')}"
+    if kind == "fix":
+        return f"fix push: {data.get('workspace', '?')}"
+    return clip(json.dumps(data, ensure_ascii=False), 200)
+
+
 async def local_pending(request: Request) -> JSONResponse:
-    if not local_only(request):
+    if not approval_allowed(request):
         return JSONResponse({"error": "local only"}, status_code=403)
-    return JSONResponse([{"id": k, "summary": v["summary"], "age": int(time.time() - v["asked"])} for k, v in pending.items()])
+    now = time.time()
+    items = [{"id": k, "summary": v["summary"], "age": int(now - v["asked"])} for k, v in pending.items()]
+    for rid, entry in load(ACTIONS, {}).items():
+        if now - entry.get("made", 0) < ACTION_DAYS * 86400 and "yes" in entry.get("tokens", {}) and "no" in entry.get("tokens", {}):
+            items.append({"id": rid, "summary": _action_summary(entry.get("data") or {}), "age": int(now - entry["made"])})
+    return JSONResponse(items)
 
 
 async def local_answer(request: Request) -> JSONResponse:
-    if not local_only(request):
+    if not approval_allowed(request):
         return JSONResponse({"error": "local only"}, status_code=403)
-    ok = answer_approval(request.path_params["rid"], request.path_params["answer"] == "yes")
+    rid, ans = request.path_params["rid"], request.path_params["answer"]
+    ok = answer_approval(rid, ans == "yes")
+    if not ok and ans in ("yes", "no"):
+        entry = load(ACTIONS, {}).get(rid)
+        if entry and ans in entry.get("tokens", {}):
+            ok = await take_action(rid, entry["tokens"][ans], ans)
     return JSONResponse({"ok": ok}, status_code=200 if ok else 404)
 
 

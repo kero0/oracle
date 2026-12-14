@@ -56,6 +56,8 @@ BATCHES = [
     ([msg(ME, "!remember people: Mina is my brother", "$8")], 8),
     ([msg(ME, "!memory people", "$9")], 9),
     ([msg(ME, "!forget Mina", "$10")], 10),
+    ([msg(ME, "!think off", "$11")], 11),
+    ([msg(ME, "!pending", "$12")], 12),
 ]
 
 
@@ -274,6 +276,10 @@ check("looking back gets the transcript and memory tools only", after and {"memo
 check("what it wants to remember is only proposed", proposed.exists() and "likes tea" in proposed.read_text() and "likes tea" not in mem.read_text())
 check("a conversation !new set aside is looked at, then dropped", not list((chat_state / "conversations").glob("*.*.json")) and any("search the web for it" in r["messages"][1]["content"] for r in after))
 check("each conversation is looked at once", len(after) <= 2 * 5, str(len(after)))
+check("system prompt stays identical across turns (KV prompt cache)", len(llm) >= 3 and llm[0]["messages"][0]["content"] == llm[2]["messages"][0]["content"])
+check("!think off toggles thinking", any("Thinking is off" in n for n in notices()), str(notices()[-3:]))
+check("!pending works from Matrix", any("nothing waiting" in n or "memory" in n for n in notices()), str(notices()[-2:]))
+check("after() reflection disables thinking", after and after[0].get("chat_template_kwargs") == {"enable_thinking": False}, str(after[0].get("chat_template_kwargs") if after else None))
 
 print(f"\n{fails} failed")
 sys.exit(1 if fails else 0)

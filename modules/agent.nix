@@ -215,13 +215,17 @@ let
       "photos_search"
       "chat_history"
     ];
-    chat = lib.optionalAttrs cfg.chat.enable {
-      inherit (cfg.chat) homeserver helpers;
-      reflect_after = cfg.chat.reflectAfter;
-      allowed = cfg.chat.allowedUsers;
-      models = lib.attrNames cfg.llama.models;
-      speech = "http://127.0.0.1:8014";
-    };
+    chat = lib.optionalAttrs cfg.chat.enable (
+      {
+        inherit (cfg.chat) homeserver helpers;
+        reflect_after = cfg.chat.reflectAfter;
+        allowed = cfg.chat.allowedUsers;
+        models = lib.attrNames cfg.llama.models;
+        speech = "http://127.0.0.1:8014";
+      }
+      // lib.optionalAttrs (cfg.chat.helperModel != null) { helper_model = cfg.chat.helperModel; }
+      // lib.optionalAttrs (cfg.chat.reflectModel != null) { reflect_model = cfg.chat.reflectModel; }
+    );
     jobs = lib.mapAttrs (
       _: j:
       {
@@ -319,7 +323,11 @@ in
               Group = if name == "agent-tools" then "agent" else name;
               StateDirectory = name;
               StateDirectoryMode = "0770";
-              LoadCredential = [ "mcp-token:${secrets}/${s.token}" ] ++ s.loadCredentials;
+              LoadCredential = [
+                "mcp-token:${secrets}/${s.token}"
+                "approval-token:${secrets}/approval-token"
+              ]
+              ++ s.loadCredentials;
               # optional ones go in /etc/credstore and are picked up when they're there
               ImportCredential = s.credentials;
               Restart = "on-failure";
@@ -435,6 +443,7 @@ in
               new() { [ -s "$1" ] || ${pkgs.openssl}/bin/openssl rand -hex 32 > "$1"; }
               new ${secrets}/mcp-token-tools
               new ${secrets}/mcp-token-net
+              new ${secrets}/approval-token
                 # a new host's own api key, unless one came with the install
                 new /etc/secrets/llama-api-key
               [ -s ${secrets}/searx-env ] || echo "SEARX_SECRET_KEY=$(${pkgs.openssl}/bin/openssl rand -hex 32)" > ${secrets}/searx-env
