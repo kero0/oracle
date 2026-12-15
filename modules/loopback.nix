@@ -46,7 +46,9 @@ in
         # replies and teardown of anything already allowed
         ip46tables -A oracle-lo-new -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
         ${lib.concatStringsSep "\n" (lib.mapAttrsToList user only)}
-        # builds never need the local services
+        # builds never need the local services, only the local stub resolver
+        ip46tables -A oracle-lo-new -p tcp --dport 53 -m owner --gid-owner nixbld -j RETURN
+        ip46tables -A oracle-lo-new -p udp --dport 53 -m owner --gid-owner nixbld -j RETURN
         ip46tables -A oracle-lo-new -m owner --gid-owner nixbld -j REJECT
         ip46tables -A oracle-lo-new -m owner --uid-owner 0 -j RETURN
         # llama-server's router children: the ephemeral range, no key, only for the router
