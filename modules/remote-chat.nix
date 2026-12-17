@@ -49,11 +49,15 @@ in
           isSystemUser = true;
           group = "oracle-remote-chat";
         };
-        ${cfg.user}.extraGroups = [ "oracle-handoff" ];
+        ${cfg.user}.extraGroups = [
+          "oracle-handoff"
+          "oracle-outbox"
+        ];
       };
       groups = {
         oracle-remote-chat = { };
         oracle-handoff = { };
+        oracle-outbox = { };
       };
     };
 
@@ -65,6 +69,7 @@ in
 
     systemd.tmpfiles.rules = [
       "d ${rc.handoffDir} 2775 ${if cfg.chat.enable then "oracle-chat" else "root"} oracle-handoff -"
+      "d ${rc.outboxDir} 2770 oracle-remote-chat oracle-outbox -"
     ];
 
     systemd.services.oracle-remote-chat = {
@@ -99,6 +104,7 @@ in
         REMOTE_CHAT_PATH = sandboxPath;
         REMOTE_CHAT_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         REMOTE_CHAT_HANDOFF_DIR = rc.handoffDir;
+        REMOTE_CHAT_OUTBOX_DIR = rc.outboxDir;
         REMOTE_CHAT_ALLOW_NIX = if rc.allowNix then "1" else "0";
         REMOTE_CHAT_TIMEOUT = toString rc.timeout;
       }
@@ -113,7 +119,7 @@ in
           Group = "oracle-remote-chat";
           StateDirectory = "oracle-remote-chat";
           StateDirectoryMode = "0700";
-          UMask = "0077";
+          UMask = "0007";
           # credentials placed in /etc/credstore:
           # - remote-matrix-token: separate Matrix bot access token
           # - copilot-token: fine-grained GitHub PAT with Copilot Requests (+ optional read-only repo access)
@@ -152,6 +158,7 @@ in
             "-/etc/oracle-agent"
           ];
           ReadOnlyPaths = [ rc.handoffDir ];
+          ReadWritePaths = [ rc.outboxDir ];
           MemoryMax = rc.memory;
           Restart = "always";
           RestartSec = "10s";

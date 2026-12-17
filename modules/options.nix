@@ -412,6 +412,11 @@ in
         default = "/var/lib/oracle-handoff";
         description = "One-way dropbox written by !handoff / oracle-handoff and mounted read-only at /handoff in the remote sandbox.";
       };
+      outboxDir = mkOption {
+        type = str;
+        default = "/var/lib/oracle-outbox";
+        description = "Writable outbox mounted at /outbox in the remote sandbox for patches and cloned repos to inspect/apply over SSH.";
+      };
       allowNix = mkOption {
         type = types.bool;
         default = true;

@@ -31,6 +31,29 @@ HIDDEN_ETC = (
     "/etc/oracle-agent",
 )
 
+SANDBOX_INSTRUCTIONS = """# Remote Sandbox Environment
+
+You are running in an isolated bubblewrap sandbox with no access to personal data and no push access to GitHub.
+
+- `/repos` contains **read-only** mirrors of the user's GitHub repositories (`<owner>--<repo>`). Do not attempt to edit files in `/repos` or push to remote repositories.
+- `/handoff` contains **read-only** context files explicitly handed off by the user.
+- `/outbox` (host path `{outbox_host}`) is your **writable outbox** for delivering code changes to the user.
+
+## Making repository changes
+When asked to modify a repository:
+1. Clone the read-only mirror from `/repos/<owner>--<repo>` into `/outbox/<repo>-<short-slug>` (for example, `git clone /repos/kero0--NixOS /outbox/NixOS-my-fix`).
+2. Make your edits and run tests/builds in that clone (you have `nix` available via the daemon to run `nix shell`, `nix build`, `nix develop`, etc.).
+3. Commit your changes on a descriptive branch and also write a patch file to `/outbox/<repo>-<short-slug>.patch` (e.g. `git format-patch -1 --stdout > /outbox/<repo>-<short-slug>.patch` or `git diff > ...`).
+4. Never attempt `git push`. Instead, reply with a concise summary and the exact host paths under `{outbox_host}/` so the user can SSH in, inspect the diff, apply the patch, and push it themselves.
+"""
+
+
+def write_instructions(sandbox_home: Path, outbox_host: str) -> Path:
+    dest = sandbox_home / ".copilot" / "copilot-instructions.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(SANDBOX_INSTRUCTIONS.format(outbox_host=outbox_host))
+    return dest
+
 
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
@@ -118,6 +141,7 @@ def build_bwrap_command(
     ssl_cert_file: str,
     repos_dir: Path | None,
     handoff_dir: Path | None,
+    outbox_dir: Path | None,
     allow_nix: bool,
     copilot_token: str,
     gh_token: str,
@@ -128,7 +152,8 @@ def build_bwrap_command(
 ) -> list[str]:
     has_repos = repos_dir is not None and repos_dir.is_dir()
     has_handoff = handoff_dir is not None and handoff_dir.is_dir()
-    chdir = "/repos" if has_repos else "/home/copilot"
+    has_outbox = outbox_dir is not None and outbox_dir.is_dir()
+    chdir = "/outbox" if has_outbox else ("/repos" if has_repos else "/home/copilot")
     cmd = [
         bwrap,
         "--die-with-parent",
@@ -171,6 +196,8 @@ def build_bwrap_command(
         cmd += ["--ro-bind", str(repos_dir), "/repos"]
     if has_handoff and handoff_dir is not None:
         cmd += ["--ro-bind", str(handoff_dir), "/handoff"]
+    if has_outbox and outbox_dir is not None:
+        cmd += ["--bind", str(outbox_dir), "/outbox"]
 
     copilot_args = [
         copilot,
@@ -184,6 +211,8 @@ def build_bwrap_command(
         copilot_args += ["--add-dir", "/repos"]
     if has_handoff:
         copilot_args += ["--add-dir", "/handoff"]
+    if has_outbox:
+        copilot_args += ["--add-dir", "/outbox"]
     if resume:
         copilot_args += [f"--resume={session_id}"]
     else:
@@ -203,6 +232,15 @@ def list_handoffs(handoff_dir: Path | None) -> list[str]:
     if handoff_dir is None or not handoff_dir.is_dir():
         return []
     return sorted((p.name for p in handoff_dir.iterdir() if p.is_file()), reverse=True)[:20]
+
+
+def list_outbox(outbox_dir: Path | None) -> list[str]:
+    if outbox_dir is None or not outbox_dir.is_dir():
+        return []
+    return sorted(
+        (f"{p.name}/" if p.is_dir() else p.name for p in outbox_dir.iterdir()),
+        reverse=True,
+    )[:30]
 
 
 class State:
@@ -253,6 +291,7 @@ class Bot:
         ssl_cert_file: str,
         repos_dir: Path | None,
         handoff_dir: Path | None,
+        outbox_dir: Path | None,
         allow_nix: bool,
         copilot_token: str,
         gh_token: str,
@@ -269,6 +308,7 @@ class Bot:
         self.ssl_cert_file = ssl_cert_file
         self.repos_dir = repos_dir
         self.handoff_dir = handoff_dir
+        self.outbox_dir = outbox_dir
         self.allow_nix = allow_nix
         self.copilot_token = copilot_token
         self.gh_token = gh_token
@@ -292,6 +332,7 @@ class Bot:
 
     async def run_copilot(self, prompt: str, session_id: str, resume: bool, model: str | None) -> tuple[int, str]:
         self.sandbox_home.mkdir(parents=True, exist_ok=True)
+        write_instructions(self.sandbox_home, str(self.outbox_dir or "/var/lib/oracle-outbox"))
         cmd = build_bwrap_command(
             bwrap=self.bwrap,
             copilot=self.copilot,
@@ -300,6 +341,7 @@ class Bot:
             ssl_cert_file=self.ssl_cert_file,
             repos_dir=self.repos_dir,
             handoff_dir=self.handoff_dir,
+            outbox_dir=self.outbox_dir,
             allow_nix=self.allow_nix,
             copilot_token=self.copilot_token,
             gh_token=self.gh_token,
@@ -361,12 +403,19 @@ class Bot:
                 msg = "Read-only handoffs at /handoff:\n" + "\n".join(f"- /handoff/{f}" for f in items) if items else "No handoffs available."
                 await self.reply(room, root, msg)
                 return
+            if body == "!outbox":
+                items = list_outbox(self.outbox_dir)
+                host = str(self.outbox_dir or "/var/lib/oracle-outbox")
+                msg = f"Outbox ({host}):\n" + "\n".join(f"- {f}" for f in items) if items else f"Outbox ({host}) is empty."
+                await self.reply(room, root, msg)
+                return
             if body == "!status":
                 sid = t.get("session_id", "(none yet)")
                 model = t.get("model") or self.default_model or "(default)"
                 repos = list_repos(self.repos_dir)
                 handoffs = list_handoffs(self.handoff_dir)
-                await self.reply(room, root, f"session: {sid}\nmodel: {model}\nread-only repos: {len(repos)}\nhandoffs: {len(handoffs)}\nnix: {'on' if self.allow_nix else 'off'}")
+                outbox = list_outbox(self.outbox_dir)
+                await self.reply(room, root, f"session: {sid}\nmodel: {model}\nread-only repos: {len(repos)}\nhandoffs: {len(handoffs)}\noutbox items: {len(outbox)}\nnix: {'on' if self.allow_nix else 'off'}")
                 return
             if body == "!model" or body.startswith("!model "):
                 arg = body[len("!model") :].strip()
@@ -425,6 +474,8 @@ async def run() -> None:
     repos_dir = Path(repos_raw) if repos_raw else None
     handoff_raw = _env("REMOTE_CHAT_HANDOFF_DIR")
     handoff_dir = Path(handoff_raw) if handoff_raw else None
+    outbox_raw = _env("REMOTE_CHAT_OUTBOX_DIR")
+    outbox_dir = Path(outbox_raw) if outbox_raw else None
     allow_nix = _env("REMOTE_CHAT_ALLOW_NIX", "1") == "1"
     default_model = _env("REMOTE_CHAT_MODEL") or None
     timeout = int(_env("REMOTE_CHAT_TIMEOUT", "600"))
@@ -461,6 +512,7 @@ async def run() -> None:
         ssl_cert_file=ssl_cert_file,
         repos_dir=repos_dir,
         handoff_dir=handoff_dir,
+        outbox_dir=outbox_dir,
         allow_nix=allow_nix,
         copilot_token=copilot_token,
         gh_token=gh_token,

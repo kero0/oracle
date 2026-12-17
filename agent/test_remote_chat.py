@@ -46,8 +46,15 @@ def main() -> None:
         handoff = tmp / "handoff"
         handoff.mkdir()
         (handoff / "2026-12-17-130000.md").write_text("# Handoff\nhello\n")
+        outbox = tmp / "outbox"
+        outbox.mkdir()
+        (outbox / "NixOS-fix.patch").write_text("diff --git a/a b/a\n")
         home = tmp / "home"
         home.mkdir()
+
+        instr = mod.write_instructions(home, "/var/lib/oracle-outbox")
+        instr_text = instr.read_text()
+        check("copilot instructions written", instr.is_file() and "/outbox" in instr_text and "Never attempt `git push`" in instr_text)
 
         cmd = mod.build_bwrap_command(
             bwrap="/bin/bwrap",
@@ -57,6 +64,7 @@ def main() -> None:
             ssl_cert_file="/etc/ssl/ca.crt",
             repos_dir=repos,
             handoff_dir=handoff,
+            outbox_dir=outbox,
             allow_nix=True,
             copilot_token="tok-copilot",
             gh_token="tok-gh",
@@ -72,11 +80,13 @@ def main() -> None:
         check("repos is strictly --ro-bind", bool(ro_idx) and cmd[ro_idx[0] + 2] == "/repos")
         ho_idx = [i for i, x in enumerate(cmd) if x == "--ro-bind" and cmd[i + 1] == str(handoff)]
         check("handoff is strictly --ro-bind at /handoff", bool(ho_idx) and cmd[ho_idx[0] + 2] == "/handoff")
+        ob_idx = [i for i, x in enumerate(cmd) if x == "--bind" and cmd[i + 1] == str(outbox)]
+        check("outbox is writable --bind at /outbox", bool(ob_idx) and cmd[ob_idx[0] + 2] == "/outbox")
         check("binds nix daemon socket and sets NIX_REMOTE=daemon", "/nix/var/nix/daemon-socket" in cmd and "NIX_REMOTE" in cmd)
         check("passes --session-id on first turn", "--session-id=11111111-1111-1111-1111-111111111111" in cmd)
         check("passes --model", "--model=claude-sonnet-4" in cmd)
         check("passes --no-ask-user and --no-auto-update", "--no-ask-user" in cmd and "--no-auto-update" in cmd)
-        check("passes --add-dir /repos and /handoff", "--add-dir" in cmd and "/repos" in cmd and "/handoff" in cmd)
+        check("passes --add-dir /repos, /handoff, /outbox", "--add-dir" in cmd and "/repos" in cmd and "/handoff" in cmd and "/outbox" in cmd)
 
         cmd_resume = mod.build_bwrap_command(
             bwrap="/bin/bwrap",
@@ -86,6 +96,7 @@ def main() -> None:
             ssl_cert_file="/etc/ssl/ca.crt",
             repos_dir=repos,
             handoff_dir=None,
+            outbox_dir=None,
             allow_nix=False,
             copilot_token="tok-copilot",
             gh_token="",
@@ -100,6 +111,7 @@ def main() -> None:
 
         check("list_repos formats owner/name", mod.list_repos(repos) == ["kero0/NixOS", "kero0/oracle"])
         check("list_handoffs lists files", mod.list_handoffs(handoff) == ["2026-12-17-130000.md"])
+        check("list_outbox lists entries", mod.list_outbox(outbox) == ["NixOS-fix.patch"])
 
         fake = FakeMatrix()
         state = mod.State(tmp / "state.json")
@@ -116,6 +128,7 @@ def main() -> None:
             ssl_cert_file="/etc/ssl/ca.crt",
             repos_dir=repos,
             handoff_dir=handoff,
+            outbox_dir=outbox,
             allow_nix=True,
             copilot_token="tok",
             gh_token="",
