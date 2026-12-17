@@ -242,6 +242,46 @@ def list_outbox(outbox_dir: Path | None) -> list[str]:
     )[:30]
 
 
+def parse_models(payload: Any) -> list[str]:
+    items = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        return []
+    picked = [
+        m["id"]
+        for m in items
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and m.get("model_picker_enabled", True)
+    ]
+    if not picked:
+        picked = [m["id"] for m in items if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    return sorted(set(picked))
+
+
+async def fetch_models(copilot_token: str) -> list[str]:
+    headers = {
+        "Authorization": f"Bearer {copilot_token}",
+        "Accept": "application/json",
+        "Copilot-Integration-Id": "copilot-developer-cli",
+        "Editor-Version": "copilot-cli/1.0",
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        r = await client.get("https://api.githubcopilot.com/models", headers=headers)
+        if r.status_code == 401:
+            tok = await client.get(
+                "https://api.github.com/copilot_internal/v2/token",
+                headers={"Authorization": f"token {copilot_token}", "Accept": "application/json"},
+            )
+            tok.raise_for_status()
+            ephemeral = (tok.json() or {}).get("token", "")
+            if not ephemeral:
+                return []
+            r = await client.get(
+                "https://api.githubcopilot.com/models",
+                headers={**headers, "Authorization": f"Bearer {ephemeral}"},
+            )
+        r.raise_for_status()
+        return parse_models(r.json())
+
+
 class State:
     """Persist sync token and per-thread Copilot session metadata."""
 
@@ -314,6 +354,9 @@ class Bot:
         self.default_model = default_model
         self.timeout = timeout
         self.locks: dict[str, asyncio.Lock] = {}
+
+    async def get_models(self) -> list[str]:
+        return await fetch_models(self.copilot_token)
 
     async def reply(self, room: str, root: str | None, text: str) -> None:
         text = text.strip() or "(empty response)"
@@ -416,11 +459,20 @@ class Bot:
                 outbox = list_outbox(self.outbox_dir)
                 await self.reply(room, root, f"session: {sid}\nmodel: {model}\nread-only repos: {len(repos)}\nhandoffs: {len(handoffs)}\noutbox items: {len(outbox)}\nnix: {'on' if self.allow_nix else 'off'}")
                 return
-            if body == "!model" or body.startswith("!model "):
-                arg = body[len("!model") :].strip()
+            if body in ("!model", "!models") or body.startswith("!model "):
+                arg = body[len("!model") :].strip() if body.startswith("!model ") else ""
                 if not arg:
                     model = t.get("model") or self.default_model or "(default)"
-                    await self.reply(room, root, f"model: {model}")
+                    try:
+                        models = await self.get_models()
+                    except httpx.HTTPError as e:
+                        await self.reply(room, root, f"model: {model}\n(failed to fetch model list: {e})")
+                        return
+                    if models:
+                        listing = "\n".join(f"- {m}" for m in models)
+                        await self.reply(room, root, f"current model: {model}\n\navailable models:\n{listing}")
+                    else:
+                        await self.reply(room, root, f"current model: {model}\n(no models returned)")
                 elif arg in ("default", "reset", "-"):
                     t.pop("model", None)
                     self.state.save()

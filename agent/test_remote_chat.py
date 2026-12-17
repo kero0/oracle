@@ -112,6 +112,19 @@ def main() -> None:
         check("list_repos formats owner/name", mod.list_repos(repos) == ["kero0/NixOS", "kero0/oracle"])
         check("list_handoffs lists files", mod.list_handoffs(handoff) == ["2026-12-17-130000.md"])
         check("list_outbox lists entries", mod.list_outbox(outbox) == ["NixOS-fix.patch"])
+        check(
+            "parse_models filters picker-enabled models",
+            mod.parse_models(
+                {
+                    "data": [
+                        {"id": "gpt-5", "model_picker_enabled": True},
+                        {"id": "hidden-embed", "model_picker_enabled": False},
+                        {"id": "claude-sonnet-4", "model_picker_enabled": True},
+                    ]
+                }
+            )
+            == ["claude-sonnet-4", "gpt-5"],
+        )
 
         fake = FakeMatrix()
         state = mod.State(tmp / "state.json")
@@ -142,6 +155,11 @@ def main() -> None:
 
         bot.run_copilot = fake_run  # type: ignore[method-assign]
 
+        async def fake_models() -> list[str]:
+            return ["claude-sonnet-4", "gpt-5"]
+
+        bot.get_models = fake_models  # type: ignore[method-assign]
+
         async def scenario() -> None:
             # unauthorized sender ignored
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@other:example.org", "content": {"msgtype": "m.text", "body": "hi"}})
@@ -158,7 +176,11 @@ def main() -> None:
             check("first turn not resumed", calls[0][2] is False and calls[0][3] == "gpt-5")
             check("second turn resumed same session", calls[1][2] is True and calls[1][1] == calls[0][1])
 
-            # !model and !new
+            # !model (no args) lists available models
+            await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!model"}})
+            check("!model lists available models", "claude-sonnet-4" in fake.sent[-1][1]["body"] and "gpt-5" in fake.sent[-1][1]["body"])
+
+            # !model <name> and !new
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!model claude-opus-4"}})
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!new"}})
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "third"}})
