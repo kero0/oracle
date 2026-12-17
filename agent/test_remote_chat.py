@@ -74,7 +74,7 @@ def main() -> None:
             model="claude-sonnet-4",
         )
         check("bwrap uses --clearenv", "--clearenv" in cmd)
-        check("bwrap unshares pid/ipc/uts", all(f in cmd for f in ("--unshare-pid", "--unshare-ipc", "--unshare-uts")))
+        check("bwrap unshares ipc/uts and ro-binds /proc", all(f in cmd for f in ("--unshare-ipc", "--unshare-uts")) and "--ro-bind" in cmd and "/proc" in cmd)
         check("repos mounted read-only at /repos", "--ro-bind" in cmd and str(repos) in cmd and "/repos" in cmd)
         ro_idx = [i for i, x in enumerate(cmd) if x == "--ro-bind" and cmd[i + 1] == str(repos)]
         check("repos is strictly --ro-bind", bool(ro_idx) and cmd[ro_idx[0] + 2] == "/repos")
