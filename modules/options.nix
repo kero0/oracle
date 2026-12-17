@@ -367,6 +367,82 @@ in
       };
     };
 
+    remoteChat = {
+      enable = mkEnableOption "isolated remote-model Matrix chat (Copilot CLI in bwrap + optional vpn-netns)";
+      package = mkOption {
+        type = types.package;
+        default = pkgs.github-copilot-cli;
+        defaultText = lib.literalExpression "pkgs.github-copilot-cli";
+        description = "Remote coding CLI package (e.g. pkgs.github-copilot-cli).";
+      };
+      homeserver = mkOption {
+        type = str;
+        default = "";
+        description = "Matrix client-server API base reachable from the remote chat's network namespace.";
+        example = "https://matrix.example.org";
+      };
+      allowedUsers = mkOption {
+        type = types.listOf str;
+        default = [ ];
+        description = "Matrix IDs the remote chat bot listens to.";
+      };
+      roomName = mkOption {
+        type = str;
+        default = "oracle (remote)";
+        description = "Name of the DM room created on first start.";
+      };
+      model = mkOption {
+        type = nullStr;
+        default = null;
+        description = "Optional default Copilot model name (null uses Copilot CLI's default).";
+      };
+      vpnNamespace = mkOption {
+        type = nullStr;
+        default = null;
+        description = "Optional vpn-netns namespace name (joins /run/netns/vpn-<name> and binds its resolv.conf).";
+        example = "copilot";
+      };
+      reposDir = mkOption {
+        type = nullStr;
+        default = "/srv/repos/mirrors";
+        description = "Read-only mirrored GitHub repos directory mounted at /repos inside the bwrap sandbox.";
+      };
+      handoffDir = mkOption {
+        type = str;
+        default = "/var/lib/oracle-handoff";
+        description = "One-way dropbox written by !handoff / oracle-handoff and mounted read-only at /handoff in the remote sandbox.";
+      };
+      allowNix = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Allow the remote sandbox to use nix (nix shell/build/develop) via nix-daemon (allowed-users, not trusted-users).";
+      };
+      extraPackages = mkOption {
+        type = types.listOf types.package;
+        default = with pkgs; [
+          bashInteractive
+          coreutils
+          curl
+          fd
+          gh
+          git
+          jq
+          ripgrep
+        ];
+        description = "Tools available on PATH inside the remote chat bwrap sandbox.";
+      };
+      timeout = mkOption {
+        type = types.int;
+        default = 600;
+        description = "Seconds before a single Copilot CLI turn is killed.";
+      };
+      memory = mkOption {
+        type = str;
+        default = "2G";
+        description = "MemoryMax for oracle-remote-chat.service.";
+      };
+    };
+
     doctor.extraChecks = mkOption {
       type = types.lines;
       default = "";

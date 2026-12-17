@@ -471,7 +471,9 @@ in
         "d /var/lib/agent-tools/skills 2770 agent agent -"
         # on /srv, its own btrfs subvolume: agent-net makes subvolumes and
         # snapshots here, and drops them (rm, then rmdir of the empty subvolume)
-        "d /srv/repos 0750 agent-net agent-net -"
+        "d /srv/repos 0755 agent-net agent-net -"
+        "d /srv/repos/mirrors 0755 agent-net agent-net -"
+        "d /srv/repos/workspaces 0750 agent-net agent-net -"
       ];
       # the only thing here that can reach the ntfy host, for agent-net's
       # pushes. it takes them over a socket only agent-net can open

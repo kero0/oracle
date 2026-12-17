@@ -33,5 +33,6 @@ runCommand "oracle-agent-tests"
     python3 -I -u ${a}/test_subagents.py ${a}/agent_tools.py ${a}/oracle_agent.py
     python3 -I -u ${a}/test_sandbox.py ${a}/oracle_sandbox.py
     python3 -I -u ${a}/test_chat.py ${a}/oracle_chat.py ${a}/oracle_agent.py ${a}/agent_tools.py
+    python3 -I -u ${a}/test_remote_chat.py ${a}/oracle_remote_chat.py
     touch $out
   ''

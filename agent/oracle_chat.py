@@ -330,11 +330,42 @@ class Bot:
             await self.say(room, f"This conversation is on {side}{', and read mail or pages' if s.get('untrusted') else ''}. {len(conv['messages'])} messages, {used}. Model {conv.get('model') or self.cfg['llm']['model']} (thinking: {think}).", thread, notice=True)
         elif cmd in ("!memory", "!remember", "!forget"):
             await self.say(room, await self.memory(cmd, arg.strip()), thread, notice=True)
+        elif cmd == "!handoff":
+            await self.say(room, self.handoff(conv, arg.strip()), thread, notice=True)
         elif cmd == "!help":
-            await self.say(room, "!new starts over, !model <name> picks a model, !think on|off|default toggles thinking, !status shows state. !pending, !approve <id>, !deny <id> handle approvals. !memory [file], !remember [file:] <note>, !forget [file:] <text> manage memory. Sending a message mid-run steers the current turn. A thread is its own conversation.", thread, notice=True)
+            await self.say(room, "!new starts over, !model <name> picks a model, !think on|off|default toggles thinking, !status shows state. !pending, !approve <id>, !deny <id> handle approvals. !memory [file], !remember [file:] <note>, !forget [file:] <text> manage memory. !handoff [note] copies this thread to /handoff for the remote chat. Sending a message mid-run steers the current turn. A thread is its own conversation.", thread, notice=True)
         else:
             return False
         return True
+
+    def handoff(self, conv: dict[str, Any], note: str) -> str:
+        raw = os.environ.get("ORACLE_HANDOFF_DIR", "").strip()
+        if not raw:
+            return "Remote handoff is not configured."
+        out_dir = Path(raw)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = [f"# Handoff ({time.strftime('%Y-%m-%d %H:%M:%S')})"]
+        if note:
+            lines += ["", "## Note", note]
+        transcript: list[str] = []
+        for m in conv.get("messages") or []:
+            role = m.get("role")
+            if role not in ("user", "assistant"):
+                continue
+            c = m.get("content")
+            if isinstance(c, list):
+                c = "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+            if isinstance(c, str) and c.strip():
+                transcript.append(f"### {role}\n{c.strip()}")
+        if transcript:
+            lines += ["", "## Conversation", *transcript]
+        if not note and not transcript:
+            return "Nothing to hand off (empty conversation and no note)."
+        name = f"{time.strftime('%Y-%m-%d-%H%M%S')}.md"
+        dest = out_dir / name
+        dest.write_text("\n\n".join(lines) + "\n")
+        os.chmod(dest, 0o644)
+        return f"Handed off to /handoff/{name} (read-only in remote chat)."
 
     async def approvals_call(self, path: str, method: str = "GET") -> list[Any]:
         out: list[Any] = []

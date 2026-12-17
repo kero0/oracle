@@ -41,7 +41,12 @@ in
         "network-online.target"
       ];
       wants = [ "network-online.target" ];
-      environment.ORACLE_AGENT_CONFIG = "/etc/oracle-agent/config.json";
+      environment = {
+        ORACLE_AGENT_CONFIG = "/etc/oracle-agent/config.json";
+      }
+      // lib.optionalAttrs cfg.remoteChat.enable {
+        ORACLE_HANDOFF_DIR = cfg.remoteChat.handoffDir;
+      };
       serviceConfig = hardening // {
         ExecStart = "${oracle-chat}/bin/oracle-chat";
         User = "oracle-chat";
@@ -50,6 +55,7 @@ in
         StateDirectory = "oracle-chat";
         StateDirectoryMode = "0700";
         UMask = "0077";
+        ReadWritePaths = lib.optional cfg.remoteChat.enable cfg.remoteChat.handoffDir;
         LoadCredential = [
           "mcp-token-tools:${secrets}/mcp-token-tools"
           "mcp-token-net:${secrets}/mcp-token-net"

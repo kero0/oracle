@@ -15,6 +15,7 @@ in
     ./doctor.nix
     ./sandbox.nix
     ./chat.nix
+    ./remote-chat.nix
   ];
 
   config = lib.mkIf cfg.enable {
