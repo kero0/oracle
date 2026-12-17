@@ -21,6 +21,9 @@ from urllib.parse import quote
 
 import httpx
 
+sys.path.insert(0, os.environ.get("ORACLE_LIB", str(Path(__file__).resolve().parent)))
+from oracle_matrix_space import Space  # noqa: E402
+
 log = logging.getLogger("oracle-remote-chat")
 
 MAX_REPLY = 24000
@@ -132,6 +135,22 @@ class Matrix:
         )["room_id"]
 
 
+def etc_mounts(etc: Path) -> list[str]:
+    mounts: list[str] = []
+    for entry in sorted(etc.iterdir()):
+        target = f"/etc/{entry.name}"
+        if target in HIDDEN_ETC or entry.name == "resolv.conf":
+            continue
+        if entry.is_symlink():
+            mounts += ["--symlink", os.readlink(entry), target]
+        else:
+            mounts += ["--ro-bind", str(entry), target]
+    resolv = etc / "resolv.conf"
+    if resolv.exists():
+        mounts += ["--ro-bind", str(resolv), "/etc/resolv.conf"]
+    return mounts
+
+
 def build_bwrap_command(
     *,
     bwrap: str,
@@ -161,7 +180,7 @@ def build_bwrap_command(
         "--unshare-ipc",
         "--unshare-uts",
         "--ro-bind", "/nix/store", "/nix/store",
-        "--ro-bind", "/etc", "/etc",
+        "--tmpfs", "/etc",
         "--dev", "/dev",
         "--ro-bind", "/proc", "/proc",
         "--tmpfs", "/tmp",
@@ -186,11 +205,7 @@ def build_bwrap_command(
             "--ro-bind-try", "/nix/var/nix/profiles", "/nix/var/nix/profiles",
             "--setenv", "NIX_REMOTE", "daemon",
         ]
-    if Path("/etc/resolv.conf").exists():
-        cmd += ["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"]
-    for hidden in HIDDEN_ETC:
-        if Path(hidden).is_dir():
-            cmd += ["--tmpfs", hidden]
+    cmd += etc_mounts(Path("/etc"))
     if has_repos and repos_dir is not None:
         cmd += ["--ro-bind", str(repos_dir), "/repos"]
     if has_handoff and handoff_dir is not None:
@@ -340,6 +355,7 @@ class Bot:
         self.matrix = matrix
         self.state = state
         self.allowed = allowed
+        self.space = Space(matrix, state.path.parent / "space-id", allowed, "oracle (remote)")
         self.bwrap = bwrap
         self.copilot = copilot
         self.sandbox_home = sandbox_home
@@ -429,6 +445,21 @@ class Bot:
 
         async with lock:
             t = self.state.thread(key)
+            if body == "!room" or body.startswith("!room "):
+                name = body[len("!room"):].strip()
+                if not name or len(name) > 200:
+                    await self.reply(room, root, "Usage: !room <name> (up to 200 characters)")
+                else:
+                    try:
+                        created = await self.space.room(name)
+                        await self.reply(room, root, f"Created room {created} in the remote space; check your invitations.")
+                    except (httpx.HTTPError, RuntimeError) as e:
+                        log.exception("failed to create topic room")
+                        await self.reply(room, root, f"Could not create topic room: {e}")
+                return
+            if body == "!help":
+                await self.reply(room, root, "!room <name> creates a topic room in the remote space. !new starts over; !model lists or selects models; !status, !repos, !handoffs and !outbox show available state. Each room and thread has its own session.")
+                return
             if body == "!new":
                 t.pop("session_id", None)
                 t.pop("started", None)
@@ -570,6 +601,7 @@ async def run() -> None:
         default_model=default_model,
         timeout=timeout,
     )
+    await bot.space.start()
 
     while True:
         try:

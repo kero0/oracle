@@ -9,7 +9,7 @@ let
   rc = cfg.remoteChat;
   inherit (import ./lib.nix) hardening;
   py = cfg.python.withPackages (ps: [ ps.httpx ]);
-  oracle-remote-chat = pkgs.writeShellScriptBin "oracle-remote-chat" "exec ${py}/bin/python3 -I ${../agent/oracle_remote_chat.py}";
+  oracle-remote-chat = pkgs.writeShellScriptBin "oracle-remote-chat" "ORACLE_LIB=${../agent} exec ${py}/bin/python3 -I ${../agent}/oracle_remote_chat.py";
   oracle-handoff = pkgs.writeShellScriptBin "oracle-handoff" ''
     set -euo pipefail
     dir=${lib.escapeShellArg rc.handoffDir}

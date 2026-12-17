@@ -27,6 +27,7 @@ sent: list[dict] = []
 llm: list[dict] = []
 searches: list[str] = []
 created: list[dict] = []
+space_links: list[dict] = []
 after: list[dict] = []
 lock = threading.Lock()
 
@@ -58,6 +59,7 @@ BATCHES = [
     ([msg(ME, "!forget Mina", "$10")], 10),
     ([msg(ME, "!think off", "$11")], 11),
     ([msg(ME, "!pending", "$12")], 12),
+    ([msg(ME, "!room project", "$13")], 13),
 ]
 
 
@@ -159,14 +161,17 @@ class Fake(BaseHTTPRequestHandler):
             with lock:
                 sent.append({"path": u.path, "content": data})
             return self._send({"event_id": f"$bot{len(sent)}"})
+        if "/state/m.space.child/" in u.path:
+            space_links.append({"path": u.path, "content": data})
         return self._send({})
 
     def do_POST(self):
         u = urlparse(self.path)
         raw = self._body()
         if u.path.endswith("/createRoom"):
-            created.append(json.loads(raw))
-            return self._send({"room_id": ROOM})
+            data = json.loads(raw)
+            created.append(data)
+            return self._send({"room_id": "!space:x" if data.get("creation_content") else (ROOM if len(created) == 1 else "!topic:x")})
         if u.path.endswith("/chat/completions"):
             data = json.loads(raw)
             llm.append(data)
@@ -248,6 +253,9 @@ def notices():
 
 check("answered everything", answers() >= BATCHES[-1][1], f"{answers()} answers\n{err[-3000:]}")
 check("made its room and invited only me", created and created[0]["invite"] == [ME] and "initial_state" not in created[0], str(created))
+check("created private local space", len(created) > 1 and created[1]["creation_content"] == {"type": "m.space"} and created[1]["invite"] == [ME], str(created))
+check("!room creates a private topic room in the space", len(created) > 2 and created[2]["name"] == "project" and created[2]["preset"] == "private_chat" and created[2]["invite"] == [ME] and created[2]["initial_state"][0]["state_key"] == "!space:x", str(created))
+check("topic room is linked from the space", len(space_links) == 1 and "%21topic%3Ax" in space_links[0]["path"] and space_links[0]["content"] == {"via": ["x"]}, str(space_links))
 check("the stranger got nothing", sum(1 for r in llm if last_user(r) == "what's on today?") == 2, str(len(llm)))
 first = llm[0]
 names = sorted(t["function"]["name"] for t in first.get("tools", []))

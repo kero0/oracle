@@ -27,6 +27,13 @@ class FakeMatrix:
         self.me = "@copilot:example.org"
         self.sent: list[tuple[str, dict[str, Any]]] = []
         self.typing_calls: list[tuple[str, bool]] = []
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def call(self, method: str, path: str, **kw: Any) -> dict[str, Any]:
+        self.calls.append((method, path, kw.get("json", {})))
+        if path.endswith("/createRoom"):
+            return {"room_id": "!space:example.org" if kw["json"].get("creation_content") else "!topic:example.org"}
+        return {}
 
     async def send(self, room: str, content: dict[str, Any], kind: str = "m.room.message") -> str:
         self.sent.append((room, content))
@@ -51,6 +58,18 @@ def main() -> None:
         (outbox / "NixOS-fix.patch").write_text("diff --git a/a b/a\n")
         home = tmp / "home"
         home.mkdir()
+        etc = tmp / "etc"
+        etc.mkdir()
+        (etc / "actual-resolv").write_text("nameserver 10.0.0.1\n")
+        (etc / "resolv.conf").symlink_to("actual-resolv")
+        (etc / "static").symlink_to("/nix/store/example-etc")
+        (etc / "credstore").mkdir()
+        mounts = mod.etc_mounts(etc)
+        check("resolver symlink mounted to fresh file", mounts[-3:] == ["--ro-bind", str(etc / "resolv.conf"), "/etc/resolv.conf"] and "--symlink" in mounts and "/etc/static" in mounts)
+        check("sensitive etc entries excluded", "/etc/credstore" not in mounts)
+        (etc / "resolv.conf").unlink()
+        (etc / "resolv.conf").write_text("nameserver 10.0.0.2\n")
+        check("regular resolver mounted", mod.etc_mounts(etc)[-3:] == ["--ro-bind", str(etc / "resolv.conf"), "/etc/resolv.conf"])
 
         instr = mod.write_instructions(home, "/var/lib/oracle-outbox")
         instr_text = instr.read_text()
@@ -161,6 +180,13 @@ def main() -> None:
         bot.get_models = fake_models  # type: ignore[method-assign]
 
         async def scenario() -> None:
+            await bot.space.start()
+            check("remote private space invites allowed users", fake.calls[0][2]["creation_content"] == {"type": "m.space"} and fake.calls[0][2]["invite"] == ["@kirols:example.org"])
+            await bot.space.start()
+            check("space persists across restart", len(fake.calls) == 1)
+            await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!room project"}})
+            check("topic room is private and linked", fake.calls[1][2]["name"] == "project" and fake.calls[1][2]["preset"] == "private_chat" and fake.calls[1][2]["invite"] == ["@kirols:example.org"] and "m.space.child" in fake.calls[2][1])
+            fake.sent.clear()
             # unauthorized sender ignored
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@other:example.org", "content": {"msgtype": "m.text", "body": "hi"}})
             check("ignores unauthorized sender", len(fake.sent) == 0)
@@ -175,6 +201,8 @@ def main() -> None:
             check("two turns executed", len(calls) == 2)
             check("first turn not resumed", calls[0][2] is False and calls[0][3] == "gpt-5")
             check("second turn resumed same session", calls[1][2] is True and calls[1][1] == calls[0][1])
+            await bot.handle("!topic:example.org", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "other topic"}})
+            check("another room starts a separate session", calls[2][2] is False and calls[2][1] != calls[0][1])
 
             # !model (no args) lists available models
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!model"}})
@@ -184,7 +212,7 @@ def main() -> None:
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!model claude-opus-4"}})
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "!new"}})
             await bot.handle("!r:x", {"type": "m.room.message", "sender": "@kirols:example.org", "content": {"msgtype": "m.text", "body": "third"}})
-            check("!new starts fresh session with updated model", calls[2][2] is False and calls[2][1] != calls[0][1] and calls[2][3] == "claude-opus-4")
+            check("!new starts fresh session with updated model", calls[3][2] is False and calls[3][1] != calls[0][1] and calls[3][3] == "claude-opus-4")
 
         asyncio.run(scenario())
 

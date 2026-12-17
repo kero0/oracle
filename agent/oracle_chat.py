@@ -28,6 +28,7 @@ import httpx
 
 sys.path.insert(0, os.environ.get("ORACLE_LIB", str(Path(__file__).resolve().parent)))
 from oracle_agent import Model, Session, Tools, clock, config, loop, now, secret, today  # noqa: E402
+from oracle_matrix_space import Space  # noqa: E402
 
 log = logging.getLogger("oracle-chat")
 
@@ -167,6 +168,7 @@ class Bot:
         self.cfg, self.mx, self.state = cfg, matrix, state
         chat = cfg["chat"]
         self.allowed = set(chat["allowed"])
+        self.space = Space(matrix, state / "space-id", self.allowed, "oracle")
         self.models = chat.get("models", [])
         self.model = Model(cfg)
         self.history = History(state / "history.db")
@@ -203,6 +205,7 @@ class Bot:
         if not rooms:
             room = await self.mx.create(sorted(self.allowed))
             log.info("made %s and invited %s", room, ", ".join(sorted(self.allowed)))
+        await self.space.start()
 
     async def run(self) -> None:
         await self.start()
@@ -278,7 +281,18 @@ class Bot:
     async def command(self, room: str, thread: str | None, key: str, body: str) -> bool:
         cmd, _, arg = body.strip().partition(" ")
         conv = self.load(key)
-        if cmd == "!new":
+        if cmd == "!room":
+            name = arg.strip()
+            if not name or len(name) > 200:
+                await self.say(room, "Usage: !room <name> (up to 200 characters)", thread, notice=True)
+            else:
+                try:
+                    created = await self.space.room(name)
+                    await self.say(room, f"Created room {created} in the oracle space; check your invitations.", thread, notice=True)
+                except (httpx.HTTPError, RuntimeError) as e:
+                    log.exception("failed to create topic room")
+                    await self.say(room, f"Could not create topic room: {e}", thread, notice=True)
+        elif cmd == "!new":
             # the old one is kept for the look back over it, then dropped
             if conv["messages"] and conv.get("at", 0) > conv.get("reflected", 0):
                 self.save(f"{key}.{int(time.time())}", conv)
@@ -333,7 +347,7 @@ class Bot:
         elif cmd == "!handoff":
             await self.say(room, self.handoff(conv, arg.strip()), thread, notice=True)
         elif cmd == "!help":
-            await self.say(room, "!new starts over, !model <name> picks a model, !think on|off|default toggles thinking, !status shows state. !pending, !approve <id>, !deny <id> handle approvals. !memory [file], !remember [file:] <note>, !forget [file:] <text> manage memory. !handoff [note] copies this thread to /handoff for the remote chat. Sending a message mid-run steers the current turn. A thread is its own conversation.", thread, notice=True)
+            await self.say(room, "!room <name> creates a topic room in the oracle space. !new starts over, !model <name> picks a model, !think on|off|default toggles thinking, !status shows state. !pending, !approve <id>, !deny <id> handle approvals. !memory [file], !remember [file:] <note>, !forget [file:] <text> manage memory. !handoff [note] copies this thread to /handoff for the remote chat. Sending a message mid-run steers the current turn. A thread is its own conversation.", thread, notice=True)
         else:
             return False
         return True
