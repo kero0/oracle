@@ -393,8 +393,8 @@ in
       };
       model = mkOption {
         type = nullStr;
-        default = null;
-        description = "Optional default Copilot model name (null uses Copilot CLI's default).";
+        default = "auto";
+        description = "Default Copilot model name (\"auto\" lets Copilot pick automatically).";
       };
       vpnNamespace = mkOption {
         type = nullStr;
